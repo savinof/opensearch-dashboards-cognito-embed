@@ -125,3 +125,15 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 ## Acknowledgments
 
 - CloudFront Authorization@Edge solution
+
+## Local checks
+
+GitHub Actions runs these checks on pull requests and pushes to main.
+Use Python 3.12 in a virtual environment. No AWS credentials are required.
+
+```bash
+python -m compileall -q src tests
+python -m unittest discover -s tests -v
+python -m pip install cfn-lint==1.64.0
+cfn-lint template.yaml
+```
