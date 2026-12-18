@@ -8,30 +8,26 @@ helper = CfnResource()
 
 cognito_idp = boto3.client('cognito-idp')
 
-def find_os_client(cognito_response):
-  for client in cognito_response['UserPoolClients']:
-    if client['ClientName'].lower().startswith("amazonopensearchservice"):
-        return client['ClientId']
-
 @helper.create
 @helper.update
-def retrieve_cognito_client(event,context):
-  response_data = {
-        'ClientId': None,
-        'ClientSecret': None
-    }
+def retrieve_cognito_client(event, context):
+    pool = event['ResourceProperties']['UserPoolId']
+    pages = cognito_idp.get_paginator('list_user_pool_clients')
+    matches = [
+        client['ClientId']
+        for page in pages.paginate(UserPoolId=pool)
+        for client in page['UserPoolClients']
+        if client['ClientName'].lower().startswith('amazonopensearchservice')
+    ]
+    if len(matches) != 1:
+        raise ValueError(f'Expected one OpenSearch client, found {len(matches)}')
 
-  try:
-    UserPoolId = event['ResourceProperties']['UserPoolId']
-    cognito_response = cognito_idp.list_user_pool_clients(UserPoolId=UserPoolId)
-    client_id = find_os_client(cognito_response)
-    cognito_response = cognito_idp.describe_user_pool_client(UserPoolId=UserPoolId, ClientId=client_id)
+    client = cognito_idp.describe_user_pool_client(
+        UserPoolId=pool, ClientId=matches[0]
+    )['UserPoolClient']
+    helper.NoEcho = True
+    helper.Data.update(ClientId=matches[0], ClientSecret=client['ClientSecret'])
 
-    response_data = {'ClientId': client_id, 'ClientSecret': cognito_response['UserPoolClient']['ClientSecret']}
-    helper.Data.update(response_data)
-
-  except Exception as e:
-      print(f'Error: {e}')
 
 @helper.delete
 def no_op(_, __):
