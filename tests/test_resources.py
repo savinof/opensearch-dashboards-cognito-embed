@@ -22,7 +22,7 @@ class ResourceTests(unittest.TestCase):
 
     def test_errors_reach_crhelper(self):
         for folder, callback, operation in [
-            ('cognito-client-retrieval', 'retrieve_cognito_client', 'get_paginator'),
+            ('cognito-client-retrieval', 'retrieve_cognito_client', 'list_user_pool_clients'),
             ('update-cognito-url', 'update_cognito_url_handler', 'update_user_pool_client'),
             ('publish-opensearch-headers-handler', 'publish_opensearch_headers_handler', 'publish_version'),
         ]:
@@ -34,15 +34,16 @@ class ResourceTests(unittest.TestCase):
 
     def test_client_selection(self):
         handler = self.load('cognito-client-retrieval')['retrieve_cognito_client']
-        pages = self.api.get_paginator.return_value.paginate
+        pages = self.api.list_user_pool_clients
         match = {'ClientName': 'AmazonOpenSearchService-demo', 'ClientId': 'id'}
         for clients in [[], [match, match]]:
-            pages.return_value = [{'UserPoolClients': clients}]
+            pages.side_effect = [{'UserPoolClients': clients}]
             with self.assertRaises(ValueError):
                 handler(EVENT, None)
         self.api.describe_user_pool_client.assert_not_called()
-        pages.return_value = [{'UserPoolClients': []}, {'UserPoolClients': [match]}]
+        pages.side_effect = [{'UserPoolClients': [], 'NextToken': 'next'}, {'UserPoolClients': [match]}]
         self.api.describe_user_pool_client.return_value = {'UserPoolClient': {'ClientSecret': 'test'}}
         handler(EVENT, None)
+        pages.assert_called_with(UserPoolId='test', MaxResults=60, NextToken='next')
         self.assertIs(self.helper.NoEcho, True)
         self.helper.Data.update.assert_called_once_with(ClientId='id', ClientSecret='test')

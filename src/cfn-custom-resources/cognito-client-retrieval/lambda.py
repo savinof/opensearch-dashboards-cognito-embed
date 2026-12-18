@@ -12,13 +12,17 @@ cognito_idp = boto3.client('cognito-idp')
 @helper.update
 def retrieve_cognito_client(event, context):
     pool = event['ResourceProperties']['UserPoolId']
-    pages = cognito_idp.get_paginator('list_user_pool_clients')
-    matches = [
-        client['ClientId']
-        for page in pages.paginate(UserPoolId=pool)
-        for client in page['UserPoolClients']
-        if client['ClientName'].lower().startswith('amazonopensearchservice')
-    ]
+    request = {'UserPoolId': pool, 'MaxResults': 60}
+    matches = []
+    while True:
+        page = cognito_idp.list_user_pool_clients(**request)
+        matches.extend(
+            client['ClientId'] for client in page['UserPoolClients']
+            if client['ClientName'].lower().startswith('amazonopensearchservice')
+        )
+        if not page.get('NextToken'):
+            break
+        request['NextToken'] = page['NextToken']
     if len(matches) != 1:
         raise ValueError(f'Expected one OpenSearch client, found {len(matches)}')
 
