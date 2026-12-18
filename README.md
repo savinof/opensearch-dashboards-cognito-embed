@@ -27,7 +27,9 @@ session cookies before CloudFront routes each protected request.
 - **Dashboards** — CloudFront disables caching for `/_dashboards/*` and uses the Route 53 origin alias to reach the public Application Load Balancer. Its security group limits traffic to the CloudFront prefix list. The listener checks the origin header and path.
 - **Private network** — Nginx strips the origin header and verifies the OpenSearch TLS certificate. OpenSearch applies the viewer's index and tenant permissions. The sample uses a single proxy instance.
 
-See the [editable diagram](doc/architecture.dot) and [origin access guide](doc/origin-security.md).
+Follow **1–2** for the session check. The website loads from S3 through origin access control (OAC) at **3**. The iframe follows **4–6** through the load balancer and NGINX to OpenSearch. Route 53 and Certificate Manager configure the origin hostname and TLS.
+
+[Edit the diagram in draw.io](doc/architecture.drawio) · [Origin access guide](doc/origin-security.md) · [Icon credits](doc/diagram-notes.md)
 
 [Follow the login and iframe sequence](blog.md#sign-in-and-dashboard-requests).
 
