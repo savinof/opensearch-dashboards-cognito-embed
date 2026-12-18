@@ -6,7 +6,7 @@ from unittest.mock import MagicMock, patch
 
 ROOT = Path(__file__).resolve().parents[1] / 'src' / 'cfn-custom-resources'
 EVENT = {'ResourceProperties': dict.fromkeys(
-    'UserPoolId ClientId CloudFrontDistributionUrl EC2ProxyPublicDnsName OpensearchHeadersHandler'.split(),
+    'UserPoolId ClientId CloudFrontDistributionUrl OpensearchHeadersHandler'.split(),
     'test'
 )}
 
@@ -47,3 +47,10 @@ class ResourceTests(unittest.TestCase):
         pages.assert_called_with(UserPoolId='test', MaxResults=60, NextToken='next')
         self.assertIs(self.helper.NoEcho, True)
         self.helper.Data.update.assert_called_once_with(ClientId='id', ClientSecret='test')
+
+    def test_only_cloudfront_is_a_redirect_target(self):
+        handler = self.load('update-cognito-url')['update_cognito_url_handler']
+        handler(EVENT, None)
+        config = self.api.update_user_pool_client.call_args.kwargs
+        self.assertEqual(config['CallbackURLs'], ['https://test/parseauth'])
+        self.assertEqual(config['LogoutURLs'], ['https://test/'])
