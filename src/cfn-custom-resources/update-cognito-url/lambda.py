@@ -13,18 +13,15 @@ def update_cognito_url_handler(event,context):
     user_pool_id = event['ResourceProperties']['UserPoolId']
     client_id = event['ResourceProperties']['ClientId']
     cloud_front_domain_name = event['ResourceProperties']['CloudFrontDistributionUrl']
-    proxy_public_dns_name = event['ResourceProperties']['EC2ProxyPublicDnsName']
 
     client_cognito_idp.update_user_pool_client(
         UserPoolId=user_pool_id,
         ClientId=client_id,
         CallbackURLs=[
             'https://'+cloud_front_domain_name+'/parseauth',
-            'https://'+proxy_public_dns_name+'/_dashboards/app/home'
         ],
         LogoutURLs=[
             'https://'+cloud_front_domain_name+'/',
-            'https://'+proxy_public_dns_name+'/_dashboards/app/home'
         ],
         SupportedIdentityProviders=[
             'COGNITO'

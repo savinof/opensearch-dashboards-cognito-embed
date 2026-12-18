@@ -85,11 +85,43 @@ Parameters:
       - t3.small
       - t3.medium
     Description: EC2 instance type
+  PublicSubnet1:
+    Type: AWS::EC2::Subnet::Id
+  PublicSubnet2:
+    Type: AWS::EC2::Subnet::Id
+  ViewerDomainName:
+    Type: String
+    Default: ''
+    Description: Optional public dashboard hostname, distinct from OriginDomain
+  ViewerCertificateArn:
+    Type: String
+    Default: ''
+    Description: ACM certificate in us-east-1 covering ViewerDomainName
+  OriginDomain:
+    Type: String
+    Description: New public hostname covered by CertificateARN, without a trailing dot
+  PublicZoneId:
+    Type: AWS::Route53::HostedZone::Id
+  CloudFrontPrefixList:
+    Type: String
+    Description: Regional ID of com.amazonaws.global.cloudfront.origin-facing
+  ProxyImage:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
   CertificateARN:
     Type: String
     Description: ARN of the ACM certificate
 
+Rules:
+  ViewerSettings:
+    Assertions:
+      - Assert: !Or [!And [!Equals [!Ref ViewerDomainName, ''], !Equals [!Ref ViewerCertificateArn, '']], !And [!Not [!Equals [!Ref ViewerDomainName, '']], !Not [!Equals [!Ref ViewerCertificateArn, '']]]]
+        AssertDescription: Supply both viewer settings or leave both empty
+      - Assert: !Not [!Equals [!Ref ViewerDomainName, !Ref OriginDomain]]
+        AssertDescription: Viewer and origin hostnames must differ
+
 Conditions:
+  CustomViewer: !And [!Not [!Equals [!Ref ViewerDomainName, '']], !Not [!Equals [!Ref ViewerCertificateArn, '']]]
   UseWAF: !Not [!Equals [!Ref WebACLId, ""]]
   CloudFrontAccessLogsBucketProvided:
     !Not [!Equals [!Ref CloudFrontAccessLogsBucket, ""]]
@@ -215,16 +247,18 @@ Resources:
           - id: W70
             reason: "enforced tls version but still getting the warning"
     DependsOn:
-      - OriginAccessControl
-      - LambdaEdgeProtection
       - OpensearchDomain
-      - OpensearchHeadersHandlerVersion
-      - EC2Proxy
+      - OriginRecord
+      - OriginRule
     Properties:
       DistributionConfig:
-        ViewerCertificate:
-          CloudFrontDefaultCertificate: true
-          MinimumProtocolVersion: TLSv1.2_2018
+        Aliases: !If [CustomViewer, [!Ref ViewerDomainName], !Ref AWS::NoValue]
+        ViewerCertificate: !If
+          - CustomViewer
+          - AcmCertificateArn: !Ref ViewerCertificateArn
+            SslSupportMethod: sni-only
+            MinimumProtocolVersion: TLSv1.2_2021
+          - CloudFrontDefaultCertificate: true
         CacheBehaviors:
           - PathPattern: /parseauth
             Compress: true
@@ -257,10 +291,9 @@ Resources:
             TargetOriginId: proxy-origin
             ViewerProtocolPolicy: redirect-to-https
             AllowedMethods: [GET, HEAD, OPTIONS, PUT, PATCH, POST, DELETE]
-            ForwardedValues:
-              QueryString: true
-              Cookies:
-                Forward: all
+            # Managed CachingDisabled and AllViewerExceptHostHeader
+            CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad
+            OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac
             LambdaFunctionAssociations:
               - EventType: viewer-request
                 LambdaFunctionARN: !GetAtt LambdaEdgeProtection.Outputs.CheckAuthHandler
@@ -300,8 +333,11 @@ Resources:
             CustomOriginConfig:
               OriginProtocolPolicy: match-viewer
               OriginSSLProtocols: [TLSv1.2]
-          - DomainName: !GetAtt EC2Proxy.PublicDnsName
+          - DomainName: !Ref OriginDomain
             Id: proxy-origin
+            OriginCustomHeaders:
+              - HeaderName: X-Origin-Verify
+                HeaderValue: !Sub '{{resolve:secretsmanager:${OriginSecret}:SecretString}}'
             CustomOriginConfig:
               HTTPSPort: 443
               OriginProtocolPolicy: https-only
@@ -578,15 +614,11 @@ Resources:
 
   UpdateCognitoUrl:
     Type: Custom::UpdateCognitoUrl
-    DependsOn:
-      - CloudFrontDistribution
-      - EC2Proxy
     Properties:
       ServiceToken: !GetAtt UpdateCognitoUrlFunction.Arn
       UserPoolId: !Ref UserPool
       ClientId: !GetAtt GetCognitoClient.ClientId
-      CloudFrontDistributionUrl: !GetAtt CloudFrontDistribution.DomainName
-      EC2ProxyPublicDnsName: !GetAtt EC2Proxy.PublicDnsName
+      CloudFrontDistributionUrl: !If [CustomViewer, !Ref ViewerDomainName, !GetAtt CloudFrontDistribution.DomainName]
       Nonce: !Ref Nonce
 
   OpenSearchLogGroup:
@@ -616,7 +648,24 @@ Resources:
         - IpProtocol: tcp
           FromPort: 443
           ToPort: 443
-          CidrIp: 0.0.0.0/0
+          SourcePrefixListId: !Ref CloudFrontPrefixList
+
+  OriginSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      GenerateSecretString:
+        PasswordLength: 48
+        ExcludePunctuation: true
+
+  OriginRecord:
+    Type: AWS::Route53::RecordSet
+    Properties:
+      HostedZoneId: !Ref PublicZoneId
+      Name: !Ref OriginDomain
+      Type: A
+      AliasTarget:
+        DNSName: !GetAtt ALB.DNSName
+        HostedZoneId: !GetAtt ALB.CanonicalHostedZoneID
 
   ALB:
     Type: AWS::ElasticLoadBalancingV2::LoadBalancer
@@ -625,28 +674,43 @@ Resources:
       SecurityGroups:
         - !Ref LoadBalancerSecurityGroup
       Subnets:
-        - !Ref PrivateSubnet1
-        - !Ref PrivateSubnet2
+        - !Ref PublicSubnet1
+        - !Ref PublicSubnet2
 
   ALBListener:
     Type: AWS::ElasticLoadBalancingV2::Listener
     Properties:
       DefaultActions:
-        - Type: forward
-          TargetGroupArn: !Ref TargetGroup
+        - Type: fixed-response
+          FixedResponseConfig:
+            StatusCode: "403"
       LoadBalancerArn: !Ref ALB
       Port: 443
       Protocol: HTTPS
       Certificates:
         - CertificateArn: !Ref CertificateARN
 
+  OriginRule:
+    Type: AWS::ElasticLoadBalancingV2::ListenerRule
+    Properties:
+      ListenerArn: !Ref ALBListener
+      Priority: 1
+      Conditions:
+        - Field: http-header
+          HttpHeaderConfig:
+            HttpHeaderName: X-Origin-Verify
+            Values:
+              - !Sub '{{resolve:secretsmanager:${OriginSecret}:SecretString}}'
+        - Field: path-pattern
+          Values: ['/_dashboards/*']
+      Actions:
+        - Type: forward
+          TargetGroupArn: !Ref TargetGroup
+
   TargetGroup:
     Type: AWS::ElasticLoadBalancingV2::TargetGroup
-    DependsOn:
-      - EC2Proxy
     Properties:
-      HealthCheckPath: /
-      Name: proxy-target-group
+      HealthCheckPath: /health
       Port: 443
       Protocol: HTTPS
       TargetType: instance
@@ -685,16 +749,14 @@ Resources:
         - IpProtocol: tcp
           FromPort: 443
           ToPort: 443
-          CidrIp: 0.0.0.0/0
+          SourceSecurityGroupId: !Ref LoadBalancerSecurityGroup
 
   EC2Proxy:
     Type: AWS::EC2::Instance
-    DependsOn:
-      - InstanceSecurityGroup
     Properties:
       IamInstanceProfile: !Ref SSMInstanceProfile
       NetworkInterfaces: 
-        - AssociatePublicIpAddress: "true"
+        - AssociatePublicIpAddress: false
           DeviceIndex: "0"
           GroupSet: 
             - !Ref InstanceSecurityGroup
@@ -703,20 +765,46 @@ Resources:
         - Key: Name
           Value: !Join ["-", [!Ref "AWS::StackName", "proxy"]]
       BlockDeviceMappings:
-        - DeviceName: /dev/sda1
+        - DeviceName: /dev/xvda
           Ebs:
             VolumeSize: 30
             VolumeType: gp3
-      ImageId: ami-0ebfd941bbafe70c6
+      ImageId: !Ref ProxyImage
       InstanceType: !Ref InstanceType
       UserData:
         Fn::Base64:
           !Sub |
             #!/bin/bash
-            sudo yum update -y
-            sudo yum install -y nginx
-            sudo systemctl start nginx
-            sudo systemctl enable nginx
+            set -euo pipefail
+            dnf install -y nginx openssl
+            openssl req -x509 -nodes -newkey rsa:2048 -days 365 -subj /CN=proxy \
+              -keyout /etc/nginx/proxy.key -out /etc/nginx/proxy.crt
+            cat >/etc/nginx/conf.d/dashboard.conf <<'NGINX'
+            server {
+              listen 443 ssl default_server;
+              ssl_certificate /etc/nginx/proxy.crt;
+              ssl_certificate_key /etc/nginx/proxy.key;
+              ssl_protocols TLSv1.2 TLSv1.3;
+              location = /health { return 200; }
+              location / { return 404; }
+              location ^~ /_dashboards/ {
+                resolver 169.254.169.253 valid=60s ipv6=off;
+                set $domain ${OpensearchDomain.DomainEndpoint};
+                proxy_pass https://$domain;
+                proxy_set_header Host $domain;
+                proxy_set_header X-Origin-Verify "";
+                proxy_ssl_server_name on;
+                proxy_ssl_name $domain;
+                proxy_ssl_verify on;
+                proxy_ssl_verify_depth 4;
+                proxy_ssl_trusted_certificate /etc/pki/tls/certs/ca-bundle.crt;
+                proxy_buffer_size 32k;
+                proxy_buffers 8 32k;
+              }
+            }
+            NGINX
+            nginx -t
+            systemctl enable --now nginx
 
   OpenSearchSecurityGroup:
     Type: AWS::EC2::SecurityGroup
@@ -727,21 +815,15 @@ Resources:
         - IpProtocol: tcp
           FromPort: 443
           ToPort: 443
-          CidrIp: 0.0.0.0/0
+          SourceSecurityGroupId: !Ref InstanceSecurityGroup
       SecurityGroupEgress:
         - IpProtocol: -1
-          FromPort: -1
-          ToPort: -1
           CidrIp: 0.0.0.0/0
 
   OpensearchDomain:
     Type: AWS::OpenSearchService::Domain
     # checkov:skip=CKV_AWS_84:logging not needed for sample application
     # checkov:skip=CKV_AWS_317:audit logging enabled by user provided parameter "EnableOpensearchAuditLogs"
-    DependsOn:
-      - UserPool
-      - IdentityPool
-      - OpenSearchSecurityGroup
     Properties:
       DomainName:
         !Join [
@@ -856,3 +938,6 @@ Outputs:
   DistributionDomaniName:
     Value: !Sub "https://${CloudFrontDistribution.DomainName}/"
     Description: CloudFront distribution domain name
+  ViewerUrl:
+    Value: !If [CustomViewer, !Sub 'https://${ViewerDomainName}/', !Sub 'https://${CloudFrontDistribution.DomainName}/']
+    Description: Use this URL for login and logout
