@@ -96,7 +96,7 @@ To avoid incurring unnecessary charges, it's important to delete the resources c
     Run the following command to delete the CloudFormation stack:
 
 ```
-   sam delete —stack-name "embed-opensearch-dashboards-cognito"
+   sam delete --stack-name "embed-opensearch-dashboards-cognito"
 ```
 
 Note: During the stack deletion process, some of the Lambda@Edge functions may end up in a `DELETE_FAILED` state. If this occurs, wait a few hours and re-run the same command again. This will allow CloudFormation to retry the deletion and successfully remove all the resources.

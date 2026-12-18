@@ -853,6 +853,10 @@ Outputs:
         { StackIdSuffix: !Select [2, !Split ["/", !Ref AWS::StackId]] },
       ]
     Description: Cognito user pool domain
+  DistributionDomainName:
+    Value: !Sub "https://${CloudFrontDistribution.DomainName}/"
+    Description: CloudFront distribution URL
+  # Preserve the original output key for existing consumers.
   DistributionDomaniName:
     Value: !Sub "https://${CloudFrontDistribution.DomainName}/"
     Description: CloudFront distribution domain name

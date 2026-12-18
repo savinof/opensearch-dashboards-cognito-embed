@@ -92,11 +92,15 @@ aws s3 cp src/cfn-custom-resources/static-site/index.html "s3://${BUCKET:?}/inde
   --cache-control 'max-age=60' --content-type 'text/html; charset=utf-8'
 ```
 
+The default distribution URL is available as `DistributionDomainName`. The legacy
+`DistributionDomaniName` output remains available for existing scripts. For custom
+viewer TLS, DNS and header rotation, see the [origin guide](doc/origin-security.md).
+
 ### Verify before sharing
 
 - Confirm the ALB target is healthy. A direct request to ORIGIN from the internet
   should be blocked. Only the distribution should reach the dashboard.
-- Open the CloudFront URL (output key `DistributionDomaniName`) in a private
+- Open the `ViewerUrl` output in a private
   browser window. Check login, a dashboard query and refresh. Check for 502s
   and redirects exposing internal endpoints.
 - Repeat with a second identity and distinct tenant permissions. Confirm no
