@@ -29,8 +29,11 @@ def retrieve_cognito_client(event, context):
     client = cognito_idp.describe_user_pool_client(
         UserPoolId=pool, ClientId=matches[0]
     )['UserPoolClient']
+    secret = client.get('ClientSecret')
+    if not secret:
+        raise ValueError('OpenSearch requires a confidential Cognito app client with a client secret')
     helper.NoEcho = True
-    helper.Data.update(ClientId=matches[0], ClientSecret=client['ClientSecret'])
+    helper.Data.update(ClientId=matches[0], ClientSecret=secret)
 
 
 @helper.delete

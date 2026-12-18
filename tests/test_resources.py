@@ -47,3 +47,15 @@ class ResourceTests(unittest.TestCase):
         pages.assert_called_with(UserPoolId='test', MaxResults=60, NextToken='next')
         self.assertIs(self.helper.NoEcho, True)
         self.helper.Data.update.assert_called_once_with(ClientId='id', ClientSecret='test')
+
+    def test_missing_client_secret_fails_before_returning_data(self):
+        for client in [{}, {'ClientSecret': ''}]:
+            with self.subTest(client=client):
+                handler = self.load('cognito-client-retrieval')['retrieve_cognito_client']
+                self.api.list_user_pool_clients.return_value = {
+                    'UserPoolClients': [{'ClientName': 'AmazonOpenSearchService-demo', 'ClientId': 'id'}]
+                }
+                self.api.describe_user_pool_client.return_value = {'UserPoolClient': client}
+                with self.assertRaisesRegex(ValueError, 'confidential Cognito app client'):
+                    handler(EVENT, None)
+                self.helper.Data.update.assert_not_called()
