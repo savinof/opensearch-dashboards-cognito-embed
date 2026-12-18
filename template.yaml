@@ -15,6 +15,10 @@ Globals:
     Handler: lambda.handler
 
 Parameters:
+  OpenSearchAdminRoleArn:
+    Type: String
+    Description: Existing dedicated IAM role for OpenSearch administration, separate from dashboard viewers
+    AllowedPattern: 'arn:aws:iam::[0-9]{12}:role/.+'
   EmailAddress:
     Type: String
     Description: Enter email address, this will create a user in Cognito User Pool
@@ -379,7 +383,12 @@ Resources:
     Properties:
       CodeUri: src/cfn-custom-resources/cognito-client-retrieval
       Policies:
-        - AmazonCognitoPowerUser
+        - Statement:
+            - Effect: Allow
+              Action:
+                - cognito-idp:ListUserPoolClients
+                - cognito-idp:DescribeUserPoolClient
+              Resource: !GetAtt UserPool.Arn
 
   GetCognitoClient:
     Type: Custom::GetCognitoClient
@@ -525,59 +534,12 @@ Resources:
                     ],
                   ]
 
-  CognitoUnauthenticatedRole:
-    Type: AWS::IAM::Role
-    Properties:
-      AssumeRolePolicyDocument:
-        Version: "2012-10-17"
-        Statement:
-          - Effect: Deny
-            Principal:
-              Federated: "cognito-identity.amazonaws.com"
-            Action: "sts:AssumeRoleWithWebIdentity"
-            Condition:
-              StringEquals:
-                "cognito-identity.amazonaws.com:aud": !Ref IdentityPool
-              "ForAnyValue:StringLike":
-                "cognito-identity.amazonaws.com:amr": "unauthenticated"
-      Path: "/"
-      Policies:
-        - PolicyName:
-            !Join [
-              "-",
-              [
-                "unauthenticated-role",
-                !Select [
-                  4,
-                  !Split ["-", !Select [2, !Split ["/", !Ref AWS::StackId]]],
-                ],
-              ],
-            ]
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              - Effect: Allow
-                Action: "cognito-identity:GetCredentialsForIdentity"
-                Resource:
-                  !Join [
-                    ":",
-                    [
-                      "arn:aws:cognito-identity:",
-                      !Ref "AWS::Region",
-                      !Ref "AWS::AccountId",
-                      "identitypool/",
-                      !Ref "AWS::Region",
-                      !Ref IdentityPool,
-                    ],
-                  ]
-
   IdentityPoolRoleAttachment:
     Type: AWS::Cognito::IdentityPoolRoleAttachment
     Properties:
       IdentityPoolId: !Ref IdentityPool
       Roles:
         "authenticated": !GetAtt CognitoAuthenticatedRole.Arn
-        "unauthenticated": !GetAtt CognitoUnauthenticatedRole.Arn
 
   AmazonOpenSearchServiceCognitoAccessRole:
     Type: AWS::IAM::Role
@@ -608,7 +570,11 @@ Resources:
     Properties:
       CodeUri: src/cfn-custom-resources/update-cognito-url
       Policies:
-        - AmazonCognitoPowerUser
+        - Statement:
+            - Effect: Allow
+              Action:
+                - cognito-idp:UpdateUserPoolClient
+              Resource: !GetAtt UserPool.Arn
 
   UpdateCognitoUrl:
     Type: Custom::UpdateCognitoUrl
@@ -807,7 +773,7 @@ Resources:
         Enabled: true
         InternalUserDatabaseEnabled: false
         MasterUserOptions:
-          MasterUserARN: !GetAtt CognitoAuthenticatedRole.Arn
+          MasterUserARN: !Ref OpenSearchAdminRoleArn
       ClusterConfig:
         InstanceCount: 2
         InstanceType: "t3.small.search"
@@ -865,6 +831,9 @@ Resources:
           - !Ref OAuthScopes #"phone,email,profile,openid"
 
 Outputs:
+  DashboardViewerRoleArn:
+    Description: Map this backend role to restricted OpenSearch permissions before login
+    Value: !GetAtt CognitoAuthenticatedRole.Arn
   WebsiteContentBucket:
     Description: The S3 Bucket where the SPA (React, Angular, Vue, ...) is uploaded to
     Value: !Ref WebsiteContentBucket
@@ -877,9 +846,6 @@ Outputs:
   ClientId:
     Value: !GetAtt GetCognitoClient.ClientId
     Description: Cognito user pool client ID
-  ClientSecret:
-    Value: !GetAtt GetCognitoClient.ClientSecret
-    Description: Cognito user pool client secret
   UserPoolDomain:
     Value:
       !Sub [

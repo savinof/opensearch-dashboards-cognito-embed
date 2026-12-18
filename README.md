@@ -1,5 +1,19 @@
 # Embed OpenSearch Dashboards with Cognito Authentication
 
+> **Access change.** Set `ADMIN_ROLE_ARN` to a dedicated IAM role you can assume
+> from inside the VPC. Before updating an existing domain, verify admin access
+> and review existing role mappings. After deployment, use that role to sign
+> OpenSearch Security API requests (SigV4, service `es`). Add the
+> `DashboardViewerRoleArn` output as a backend role for Dashboards access
+> and a custom role limited to read/search on the intended indices and read
+> access to the intended tenant. Preserve existing mappings. Check that the
+> viewer has neither `all_access` nor `security_manager`. Until mapped,
+> viewers may authenticate but cannot use the dashboard. Test with a separate
+> viewer account and check that writes and security administration are denied.
+> The stack no longer exports the app client secret. Review old exports and
+> rotate previously exposed credentials if needed.
+
+
 This project demonstrates how to embed an authenticated OpenSearch Dashboards domain into a website using Amazon Cognito for user authentication. It extends the CloudFront Authorization@Edge solution to handle integration with OpenSearch Dashboards and leverages Amazon CloudFront to serve content to authenticated users.
 
 ## Solution Overview
@@ -41,7 +55,7 @@ The solution uses various AWS services to provide a seamless and secure experien
 2. Build and deploy the SAM application:
    ```
    sam build
-   sam deploy --parameter-overrides EmailAddress="your-email@mail.com" Nonce=$RANDOM
+   sam deploy --parameter-overrides EmailAddress="your-email@mail.com" Nonce=$RANDOM OpenSearchAdminRoleArn="$ADMIN_ROLE_ARN"
    ```
 
 3. Update the `index.html` file in `src/cfn-custom-resources/static-site/` with your CloudFront distribution domain.
