@@ -85,6 +85,14 @@ Parameters:
     Type: AWS::EC2::Subnet::Id
   PublicSubnet2:
     Type: AWS::EC2::Subnet::Id
+  ViewerDomainName:
+    Type: String
+    Default: ''
+    Description: Optional public dashboard hostname, distinct from OriginDomain
+  ViewerCertificateArn:
+    Type: String
+    Default: ''
+    Description: ACM certificate in us-east-1 covering ViewerDomainName
   OriginDomain:
     Type: String
     Description: New public hostname covered by CertificateARN, without a trailing dot
@@ -100,7 +108,16 @@ Parameters:
     Type: String
     Description: ARN of the ACM certificate
 
+Rules:
+  ViewerSettings:
+    Assertions:
+      - Assert: !Or [!And [!Equals [!Ref ViewerDomainName, ''], !Equals [!Ref ViewerCertificateArn, '']], !And [!Not [!Equals [!Ref ViewerDomainName, '']], !Not [!Equals [!Ref ViewerCertificateArn, '']]]]
+        AssertDescription: Supply both viewer settings or leave both empty
+      - Assert: !Not [!Equals [!Ref ViewerDomainName, !Ref OriginDomain]]
+        AssertDescription: Viewer and origin hostnames must differ
+
 Conditions:
+  CustomViewer: !And [!Not [!Equals [!Ref ViewerDomainName, '']], !Not [!Equals [!Ref ViewerCertificateArn, '']]]
   UseWAF: !Not [!Equals [!Ref WebACLId, ""]]
   CloudFrontAccessLogsBucketProvided:
     !Not [!Equals [!Ref CloudFrontAccessLogsBucket, ""]]
@@ -231,9 +248,13 @@ Resources:
       - OriginRule
     Properties:
       DistributionConfig:
-        ViewerCertificate:
-          CloudFrontDefaultCertificate: true
-          MinimumProtocolVersion: TLSv1.2_2018
+        Aliases: !If [CustomViewer, [!Ref ViewerDomainName], !Ref AWS::NoValue]
+        ViewerCertificate: !If
+          - CustomViewer
+          - AcmCertificateArn: !Ref ViewerCertificateArn
+            SslSupportMethod: sni-only
+            MinimumProtocolVersion: TLSv1.2_2021
+          - CloudFrontDefaultCertificate: true
         CacheBehaviors:
           - PathPattern: /parseauth
             Compress: true
@@ -631,7 +652,7 @@ Resources:
       ServiceToken: !GetAtt UpdateCognitoUrlFunction.Arn
       UserPoolId: !Ref UserPool
       ClientId: !GetAtt GetCognitoClient.ClientId
-      CloudFrontDistributionUrl: !GetAtt CloudFrontDistribution.DomainName
+      CloudFrontDistributionUrl: !If [CustomViewer, !Ref ViewerDomainName, !GetAtt CloudFrontDistribution.DomainName]
       Nonce: !Ref Nonce
 
   OpenSearchLogGroup:
@@ -948,6 +969,9 @@ Outputs:
         { StackIdSuffix: !Select [2, !Split ["/", !Ref AWS::StackId]] },
       ]
     Description: Cognito user pool domain
+  ViewerUrl:
+    Value: !If [CustomViewer, !Sub 'https://${ViewerDomainName}/', !Sub 'https://${CloudFrontDistribution.DomainName}/']
+    Description: Use this URL for login and logout
   DistributionDomaniName:
     Value: !Sub "https://${CloudFrontDistribution.DomainName}/"
     Description: CloudFront distribution domain name
