@@ -18,15 +18,18 @@ This project demonstrates how to embed an authenticated OpenSearch Dashboards do
 
 ## Solution Overview
 
-![HLD](doc/HLD.png)
+![CloudFront routes site requests to S3 and dashboard requests through an ALB and private Nginx proxy to OpenSearch](doc/architecture.svg)
 
-The solution uses various AWS services to provide a seamless and secure experience:
+The page and its iframe share one CloudFront hostname. Lambda@Edge checks
+session cookies before CloudFront routes each protected request.
 
-- Amazon CloudFront as the entry point for all requests
-- AWS Lambda@Edge for JWT validation and request handling
-- Amazon Cognito for user authentication
-- Amazon S3 for hosting static website content
-- Amazon OpenSearch Service for the OpenSearch Dashboards endpoint
+- **Website** — CloudFront reads static assets from a private S3 bucket using origin access control.
+- **Dashboards** — CloudFront disables caching for `/_dashboards/*` and uses the Route 53 origin alias to reach the public Application Load Balancer. Its security group limits traffic to the CloudFront prefix list. The listener checks the origin header and path.
+- **Private network** — Nginx strips the origin header and verifies the OpenSearch TLS certificate. OpenSearch applies the viewer's index and tenant permissions. The sample uses a single proxy instance.
+
+See the [editable diagram](doc/architecture.dot) and [origin access guide](doc/origin-security.md).
+
+[Follow the login and iframe sequence](blog.md#sign-in-and-dashboard-requests).
 
 ## Key Features
 

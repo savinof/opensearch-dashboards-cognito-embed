@@ -24,18 +24,16 @@ This solution aims to address this double login issue by leveraging Amazon Cloud
 
 ## Solution overview
 
- ![HLD](doc/blog-post.drawio.png)
-The proposed solution leverages different AWS services and components to provide a seamless and secure experience for embedding authenticated OpenSearch Dashboards into a website. The architecture follows a layered approach, with Amazon CloudFront acting as the entry point for all incoming requests.
+![CloudFront routes site requests to S3 and dashboard requests through an ALB and private Nginx proxy to OpenSearch](doc/architecture.svg)
 
-Requests from users are first routed through CloudFront, which triggers the execution of an [Amazon Lambda@Edge](https://aws.amazon.com/lambda/edge/) function. This function inspects the request and validates the presence of a JSON Web Token (JWT) in the cookies. Only requests with a valid JWT are forwarded to the respective origins, such as [Amazon S3](https://aws.amazon.com/s3/) for hosting the static website content or the Amazon OpenSearch Dashboards endpoint.
+The page and its iframe share one CloudFront hostname. Lambda@Edge checks
+session cookies before CloudFront routes each protected request.
 
-In case a request does not contain a valid JWT, the user is redirected to the Amazon Cognito Hosted UI, where they must complete the sign-in process. The solution utilizes a Cognito User Pool configured with a hosted UI for user authentication.
+- **Website** — CloudFront reads static assets from a private S3 bucket using origin access control.
+- **Dashboards** — CloudFront disables caching for `/_dashboards/*` and uses the Route 53 origin alias to reach the public Application Load Balancer. Its security group limits traffic to the CloudFront prefix list. The listener checks the origin header and path.
+- **Private network** — Nginx strips the origin header and verifies the OpenSearch TLS certificate. OpenSearch applies the viewer's index and tenant permissions. The sample uses a single proxy instance.
 
-Upon successful sign-in, the user receives an authorization code from Cognito. The Lambda@Edge function parses and validates this authorization code, generating a JWT which is then set in the user's browser cookies. These cookies, containing the JWT, are automatically included in subsequent requests made by the user's browser, enabling seamless access to the protected website content and the embedded OpenSearch Dashboards without requiring additional authentication steps.
-
-The static website content, consisting of an HTML page, is hosted on Amazon S3 and served from the root domain (e.g., `d123xyz4567.cloudfront.net`). On the other hand, the OpenSearch Dashboards domain is served from a specific path (e.g., `d123xyz4567.cloudfront.net/_dashboards`) within the same domain.
-
-By leveraging CloudFront as the entry point, the Lambda@Edge function for JWT validation, and the integration with Cognito for user authentication, this solution ensures that only authorized users can access the website and visualize the opensearch dashboards content embedded, providing a cohesive and secure experience without the need of multiple logins.
+See the [editable diagram](doc/architecture.dot) and [origin access guide](doc/origin-security.md).
 
 ## Key solution parameters and behavior
 
@@ -54,26 +52,44 @@ While the current configuration uses the static site mode, the solution can be a
 
 Additionally, the `RewritePathWithTrailingSlashToIndex` parameter is set to `true`, which ensures that requests with a trailing slash are rewritten to serve the `index.html` file. This behavior may need to be disabled (`false`) when working with single-page applications, depending on the specific routing requirements.
 
-The solution introduces new behavior specifically for handling requests to the OpenSearch Dashboards domain, which is served from the `/_dashboards` path within the CloudFront distribution. A Lambda@Edge function, executed at the origin response stage, filters out unnecessary token-related headers sent by the OpenSearch Dashboards application, such as `ID-TOKEN`, `ACCESS-TOKEN`, and `REFRESH-TOKEN`. These tokens are already set in the user's browser cookies during the initial Cognito login process and are checked on every subsequent request to CloudFront for authentication purposes. Including these tokens in the response headers from OpenSearch Dashboards would be redundant and could potentially cause conflicts or security issues. Instead, the Lambda@Edge function ensures that only the necessary headers for subsequent session handling on the server-side, such as `security_authentication`, are included in the response.
+## Sign-in and dashboard requests
 
-![auth-flow](doc/auth-flow.png)
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant E as CloudFront + Lambda@Edge
+    participant C as Cognito
+    participant S as S3
+    participant P as ALB + Nginx
+    participant O as OpenSearch
+    B->>E: GET /
+    opt Sign-in required
+        E-->>B: Redirect to Cognito
+        B->>C: Sign in
+        C-->>B: Redirect with authorization code
+        B->>E: GET /parseauth with code and state
+        E->>C: Exchange code for tokens
+        C-->>E: ID, access and refresh tokens
+        E-->>B: Set cookies and redirect
+        B->>E: Retry with session cookies
+    end
+    E->>S: Read index.html on cache miss
+    S-->>E: Static page
+    E-->>B: HTML with same-origin iframe
+    B->>E: GET /_dashboards/app/home
+    E->>E: Validate session
+    E->>P: Forward cookies and origin header
+    P->>O: Forward request without origin header
+    O-->>P: Response subject to viewer permissions
+    P-->>E: Dashboard response
+    E->>E: Filter token cookies on origin response
+    E-->>B: Render iframe
+```
 
-The diagram above illustrates the flow of events when the `/_dashboards` path is requested, which serves the OpenSearch Dashboards content within the website. The process unfolds as follows:
-
-
-1. The user's browser initiates an HTTP GET request for `/_dashboards`.
-2. CloudFront invokes the `check-auth` Lambda@Edge function to validate the presence of a valid JWT in the request.
-3. Upon successful validation, CloudFront forwards the request to the OpenSearch Dashboards domain.
-4. The OpenSearch Dashboards application responds with the requested content, which is sent back to CloudFront.
-5. CloudFront invokes the `opensearch-headers` Lambda@Edge function, which filters out unnecessary headers from the OpenSearch Dashboards response.
-6. The filtered response containing the OpenSearch Dashboards content is then delivered to the user's browser, seamlessly embedding the authenticated OpenSearch Dashboards within the website.
-
-This flow ensures that only authorized users with valid JWT tokens can access the OpenSearch Dashboards content, while also enabling a seamless integration with the OpenSearch Dashboards application by filtering out redundant headers, eliminating the need for separate authentication processes.
-
-By customizing the parameters mentioned and extending the Cloudfront Authorization@Edge solution with the additional behavior for handling OpenSearch Dashboards requests, the proposed implementation achieves a secure and seamless integration between Amazon Cognito, OpenSearch Dashboards, and your website. This integration allows users to access the authenticated OpenSearch Dashboards content without the need for multiple logins, providing a cohesive and unified authentication experience.
-
-
-
+The diagram follows a successful login. Cognito issues the tokens. The edge
+callback sets session cookies, and the dashboard response handler prevents
+OpenSearch from overwriting those token cookies. The `/refreshauth` and
+`/signout` routes use separate Lambda@Edge handlers.
 
 To configure granular permissions and roles for OpenSearch clusters based on Cognito authentication, please refer to [Configuring Amazon Cognito authentication for OpenSearch Dashboards](https://docs.aws.amazon.com/opensearch-service/latest/developerguide/cognito-auth.html).
 
