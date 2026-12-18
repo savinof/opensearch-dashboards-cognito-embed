@@ -79,88 +79,11 @@ To configure granular permissions and roles for OpenSearch clusters based on Cog
 
 
 
-## Prerequisites
+## Deployment
 
-To deploy this solution you need to have the following tools and resources installed:
-
-
-* **AWS CLI**: Follow the instructions to [install the AWS CLI](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) on your system.
-* **Git**: You'll need to have Git installed on your machine to clone the GitHub repository containing the solution's source code.
-* **SAM CLI**: Follow the instructions to [install the SAM CLI](https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/serverless-sam-cli-install.html) on your system. By having the AWS Serverless Application Model (SAM) CLI installed, you can easily build, test, and deploy serverless applications on AWS. The SAM CLI provides a convenient way to package and deploy the Lambda functions and other resources required for this solution.
-* **Python 3**: You'll need to have Python 3.8 or a later version installed on your machine, as it serves as the runtime environment for the AWS Lambda functions used in this solution.
-* **pip3**: The package installer for Python 3 is required to install additional Python modules. You'll need to install the [crhelper](https://aws.amazon.com/blogs/infrastructure-and-automation/aws-cloudformation-custom-resource-creation-with-python-aws-lambda-and-crhelper/) module using: `pip3 install crhelper`
-* **AWS Credentials**: You'll need AWS credentials with sufficient permissions to create and manage resources in your AWS account, such as Amazon CloudFront distributions, AWS Lambda functions, Amazon Cognito User Pools, and Amazon S3 buckets.
-* **IAM Roles**: The solution requires creating IAM roles for granting necessary permissions to the Lambda functions and other AWS resources. Ensure that your AWS credentials have the required permissions to provision and configure these IAM roles.
-
-With these prerequisites in place, you'll be ready to deploy the solution and embed OpenSearch Dashboards into your website using Cognito authentication.
-
-## Procedure
-
-Once you have the prerequisites set up, follow these steps to build and deploy the application for the first time:
-
-1. **Clone the GitHub repository**
-    
-    First, you'll need to clone the GitHub repository containing the source code for the solution. Open your terminal or command prompt and run the following command:
-
-```
-git clone https://github.com/savinof/embed-opensearch-dashboards-cognito.git
-cd embed-opensearch-dashboards-cognito
-```
-
-This will create a local copy of the repository on your machine end change directory to` embed-opensearch-dashboards-cognito`.
-
-1. **Build and deploy the SAM application**
-
-```
-sam build
-sam deploy --parameter-overrides EmailAddress="your-email@mail.com" Nonce=$RANDOM OpenSearchAdminRoleArn="$ADMIN_ROLE_ARN"
-```
-
-The `sam build` command will build the SAM application and prepare it for deployment. The `sam deploy` command will deploy the application to AWS. Replace `"your-email@mail.com"` with your email address, which will be used for the initial login. The `Nonce` parameter is set to a random value to ensure uniqueness of each deployment in order to trigger upadate of custom resources.
-
-![cfn-output](doc/cfn-output.png)
-
-1. **Embed OpenSearch Dashboards inside your static site**
-    
-    After the deployment is complete, you'll need to upload your static site content.
-    1. Open the `index.html` file in the `src/cfn-custom-resources/static-site/` directory (part of the cloned GitHub repository).
-    2. use the following example to update your webpage, replacing `d123xyz4567.cloudfront.net` with the value of `DistributionDomainName` from the CloudFormation output section:
-
-```
-<!DOCTYPE html>
-<html>
-<body>
-  <h1>OpenSearch Dashboards</h1>
-  <iframe src="https://d123xyz4567.cloudfront.net/_dashboards/app/home#/" title="OpenSearch Dashboards" height="600" width="800"></iframe>
-</body>
-</html>
-```
-
-1. **Upload the Static Site to Amazon S3**
-
-To host your static site content on Amazon S3, you have a few options. One approach is to use the [s3-spa-upload](https://www.npmjs.com/package/s3-spa-upload)  module, a third-party package that simplifies the process by automatically uploading your files to S3 and setting the appropriate Content-Type and Cache-Control metadata. Alternatively, you can leverage the AWS Command Line Interface (CLI) or manually upload the files using the AWS Management Console.
-
-If you're hosting a simple website with an `index.html` file, as is the case in this solution, you can use the following AWS CLI command to upload your content and set the necessary caching headers:
-
-```
-aws s3 cp src/cfn-custom-resources/static-site/index.html s3://<bucketname> --cache-control 'public,max-age=60,stale-while-revalidate=86400' --content-type 'text/html; charset=utf-8'
-```
-
-Replace `<bucketname>` with the name of your S3 bucket created during the deployment, which can be found in the `WebsiteContentBucket` output parameter from the CloudFormation stack.
-
-The `--content-type` parameter specifies the MIME type of the file, which is important for web browsers to correctly interpret and render the content.
-
-The `--cache-control` parameter sets the caching behavior for your content, allowing browsers to cache the file for up to 60 seconds (`max-age=60`), while also enabling stale content to be served for up to 86,400 seconds (24 hours) while the browser revalidates the content in the background (`stale-while-revalidate=86400`). This caching strategy helps improve performance by reducing the number of requests made to the origin server.
-
-For more complex websites or single-page applications (SPAs), you may want to consider a more sophisticated caching strategy that involves setting different Cache-Control headers for different file types, such as HTML, CSS, JavaScript, and other assets. This approach can further optimize the caching and performance of your website by ensuring that frequently updated files are not cached for too long, while static assets are cached more aggressively. The blog post [Host Single Page Applications (SPA) with Tiered TTLs on CloudFront and S3](https://aws.amazon.com/blogs/networking-and-content-delivery/host-single-page-applications-spa-with-tiered-ttls-on-cloudfront-and-s3/) is a great resource on this topic and provides guidance on implementing this caching strategy.
-
-1. **Navigate to your website**
-    1. Once the static site is uploaded, you can access your website by entering the CloudFront distribution domain name (e.g., `d123xyz4567.cloudfront.net`) in your web browser.
-    2. During the initial login, provide the email address you specified as a parameter during deployment. You should have received a temporary password via email. After entering the temporary password, you'll be prompted to set a new password.
-
-
-![index](doc/index.png)
-After completing these steps, you should be able to access the website with the embedded, authenticated OpenSearch Dashboards domain using Cognito authentication.
+Follow the [sandbox deployment guide](README.md#deploy-a-sandbox-in-us-east-1)
+for the current network parameters, access mappings and verification steps.
+The sample iframe uses the relative URL `/_dashboards/app/home#/`.
 
 ## Cleanup
 
