@@ -1,5 +1,19 @@
 # Embed OpenSearch Dashboards in your website with Cognito authentication
 
+> **Access change.** Set `ADMIN_ROLE_ARN` to a dedicated IAM role you can assume
+> from inside the VPC. Before updating an existing domain, verify admin access
+> and review existing role mappings. After deployment, use that role to sign
+> OpenSearch Security API requests (SigV4, service `es`). Add the
+> `DashboardViewerRoleArn` output as a backend role for Dashboards access
+> and a custom role limited to read/search on the intended indices and read
+> access to the intended tenant. Preserve existing mappings. Check that the
+> viewer has neither `all_access` nor `security_manager`. Until mapped,
+> viewers may authenticate but cannot use the dashboard. Test with a separate
+> viewer account and check that writes and security administration are denied.
+> The stack no longer exports the app client secret. Review old exports and
+> rotate previously exposed credentials if needed.
+
+
 In this blog post, we'll explore how to embed an authenticated OpenSearch Dashboards domain into a website using [Amazon Cognito](https://aws.amazon.com/cognito/) for user authentication. We'll extend the [CloudFront Authorization@Edge](https://aws.amazon.com/blogs/networking-and-content-delivery/authorizationedge-using-cookies-protect-your-amazon-cloudfront-content-from-being-downloaded-by-unauthenticated-users/) solution with additional behavior to handle the integration with OpenSearch Dashboards, and leverage [Amazon CloudFront](https://aws.amazon.com/cloudfront/) to serve content to the authenticated user.
 
 [Amazon OpenSearch Service](https://aws.amazon.com/opensearch-service/) is a fully managed service for deploying, operating, and scaling OpenSearch clusters in a simple and cost-effective manner. [OpenSearch](https://opensearch.org/) is an open-source distributed search and analytics engine widely used for searching, analyzing, and visualizing data. [OpenSearch Dashboards](https://opensearch.org/docs/latest/dashboards/) is the web interface that allows you to create and manage dashboards, visualizations, and reports based on your data stored in OpenSearch.
@@ -60,7 +74,6 @@ By customizing the parameters mentioned and extending the Cloudfront Authorizati
 
 
 
->**Note:** With this solution, authenticated users will assume the authenticated user role configured in Cognito. By default, this role is associated with the administrator role of the OpenSearch cluster, granting full access privileges. However, it's recommended to follow the principle of least privilege and assign appropriate permissions based on the intended use case. For example, when embedding OpenSearch Dashboards, you may want to grant read-only permissions to users, limiting their ability to modify or delete data.
 
 To configure granular permissions and roles for OpenSearch clusters based on Cognito authentication, please refer to [Configuring Amazon Cognito authentication for OpenSearch Dashboards](https://docs.aws.amazon.com/opensearch-service/latest/developerguide/cognito-auth.html).
 
@@ -100,7 +113,7 @@ This will create a local copy of the repository on your machine end change direc
 
 ```
 sam build
-sam deploy --parameter-overrides EmailAddress="your-email@mail.com" Nonce=$RANDOM
+sam deploy --parameter-overrides EmailAddress="your-email@mail.com" Nonce=$RANDOM OpenSearchAdminRoleArn="$ADMIN_ROLE_ARN"
 ```
 
 The `sam build` command will build the SAM application and prepare it for deployment. The `sam deploy` command will deploy the application to AWS. Replace `"your-email@mail.com"` with your email address, which will be used for the initial login. The `Nonce` parameter is set to a random value to ensure uniqueness of each deployment in order to trigger upadate of custom resources.
